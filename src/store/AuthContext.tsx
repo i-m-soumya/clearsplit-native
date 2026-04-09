@@ -4,10 +4,14 @@ import { STORAGE_KEY_TOKEN, STORAGE_KEY_USER } from '../config/constants';
 import { GoogleSignin, User as GoogleUser } from '@react-native-google-signin/google-signin';
 import { ENV } from '../config/env';
 
+import { authService } from '../services/authService';
+import { toast } from '../services/toastService';
+
 export interface User {
   id: string;
   name: string;
   email: string;
+  full_name?: string;
 }
 
 export interface AuthContextType {
@@ -48,19 +52,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const login = useCallback(async (email: string, password: string) => {
     try {
-      // setIsLoading(true); // removed to prevent navigation flicker
-      // Simulate API call
-      await new Promise<void>(resolve => setTimeout(() => resolve(), 1500));
-
-      const mockUser: User = {
-        id: '1',
-        name: 'User',
-        email,
-      };
-
-      await storage.setItem(STORAGE_KEY_TOKEN, 'mock_token_' + Date.now());
-      await storage.setItem(STORAGE_KEY_USER, JSON.stringify(mockUser));
-      setUser(mockUser);
+      const response = await authService.login(email, password);
+      
+      if (response.success) {
+        const { access_token: token, user: userData } = response.data;
+        await storage.setItem(STORAGE_KEY_TOKEN, token);
+        await storage.setItem(STORAGE_KEY_USER, JSON.stringify(userData));
+        setUser(userData);
+      }
     } catch (error) {
       throw error;
     }
@@ -69,19 +68,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const googleLogin = useCallback(async () => {
     try {
       await GoogleSignin.hasPlayServices();
-      const response = await GoogleSignin.signIn();
+      const googleResponse = await GoogleSignin.signIn();
       
-      if (response.type === 'success') {
-        const { user: googleUser, idToken } = response.data;
-        const user: User = {
-          id: googleUser.id,
-          name: googleUser.name || 'Google User',
-          email: googleUser.email,
-        };
+      if (googleResponse.type === 'success') {
+        const { idToken } = googleResponse.data;
+        if (!idToken) throw new Error('Google Sign-In failed: No ID Token');
 
-        await storage.setItem(STORAGE_KEY_TOKEN, idToken || 'google_token');
-        await storage.setItem(STORAGE_KEY_USER, JSON.stringify(user));
-        setUser(user);
+        const apiResponse = await authService.googleLogin(idToken);
+        
+        if (apiResponse.success) {
+          const { access_token: token, user: userData } = apiResponse.data;
+          await storage.setItem(STORAGE_KEY_TOKEN, token);
+          await storage.setItem(STORAGE_KEY_USER, JSON.stringify(userData));
+          setUser(userData);
+        }
       }
     } catch (error: any) {
       console.error('Google Sign-In Error:', error);
@@ -91,18 +91,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const register = useCallback(async (name: string, email: string, password: string) => {
     try {
-      // Simulate API call
-      await new Promise<void>(resolve => setTimeout(() => resolve(), 1500));
-
-      const mockUser: User = {
-        id: '1',
-        name,
-        email,
-      };
-
-      await storage.setItem(STORAGE_KEY_TOKEN, 'mock_token_' + Date.now());
-      await storage.setItem(STORAGE_KEY_USER, JSON.stringify(mockUser));
-      setUser(mockUser);
+      const response = await authService.register(name, email, password);
+      
+      if (response.success) {
+        const { access_token: token, user: userData } = response.data;
+        await storage.setItem(STORAGE_KEY_TOKEN, token);
+        await storage.setItem(STORAGE_KEY_USER, JSON.stringify(userData));
+        setUser(userData);
+      }
     } catch (error) {
       throw error;
     }
@@ -110,19 +106,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = useCallback(async () => {
     try {
-      if (GoogleSignin) {
-        await GoogleSignin.signOut();
-      }
-    } catch (error) {
-      console.warn('Google Sign-Out failed:', error);
-    }
+      // 1. Call backend logout to invalidate session
+      await authService.logout().catch(err => console.warn('Backend logout failed:', err));
 
-    try {
+      // 2. Google Sign-out if applicable
+      try {
+        await GoogleSignin.signOut();
+      } catch (error) {
+        // Sign-out might fail if the user wasn't signed in via Google, which is fine
+        console.log('Google Sign-Out skip/fail:', error);
+      }
+
+      // 3. Clear local storage and state
       await storage.removeItem(STORAGE_KEY_TOKEN);
       await storage.removeItem(STORAGE_KEY_USER);
       setUser(null);
+      toast.success('Logged Out', 'You have been successfully logged out.');
     } catch (error) {
-      console.error('Logout error:', error);
+      console.error('Logout process error:', error);
+      // Fallback: clear local state anyway to prevent being stuck
+      await storage.removeItem(STORAGE_KEY_TOKEN);
+      await storage.removeItem(STORAGE_KEY_USER);
+      setUser(null);
+      toast.error('Logout Error', 'There was a problem logging out, but your session has been cleared locally.');
     }
   }, []);
 

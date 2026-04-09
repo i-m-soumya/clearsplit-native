@@ -1,9 +1,30 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { StyleSheet, Text, ActivityIndicator, View } from 'react-native';
 import { ScreenWrapper } from '../../components';
 import { colors, spacing, typography } from '../../theme';
+import apiClient from '../../services/apiClient';
+import { toast } from '../../services/toastService';
 
 export const SplashScreen: React.FC = () => {
+  useEffect(() => {
+    const checkServerHealth = async () => {
+      try {
+        const response = await apiClient.get('/health');
+        if (response.status === 200) {
+          console.log('Server is healthy');
+        }
+      } catch (error) {
+        console.error('Server health check failed:', error);
+        toast.error(
+          'Service Unavailable', 
+          'We are experiencing technical difficulties. Please try again later.'
+        );
+      }
+    };
+
+    checkServerHealth();
+  }, []);
+
   return (
     <ScreenWrapper>
       <View style={styles.container}>

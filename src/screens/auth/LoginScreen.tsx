@@ -41,7 +41,8 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
       setLoading(true);
       await login(email, password);
     } catch (error: any) {
-      Alert.alert('Login Failed', error.message || 'Something went wrong');
+      // Error is already handled by apiClient with a toast
+      console.error('Login Failed:', error.message);
     } finally {
       setLoading(false);
     }
@@ -53,7 +54,8 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
       await googleLogin();
     } catch (error: any) {
       if (error.code !== 'ASYNC_OP_IN_PROGRESS') {
-        Alert.alert('Google Login Failed', 'Could not sign in with Google');
+        // Only log, as apiClient/authService handles user-facing errors
+        console.error('Google Login Error:', error);
       }
     } finally {
       setGoogleLoading(false);

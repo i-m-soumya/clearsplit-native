@@ -75,7 +75,7 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
       setLoading(true);
       await register(name, email, password);
     } catch (error) {
-      Alert.alert('Error', 'Registration failed. Please try again.');
+      console.error('Registration failed:', error);
     } finally {
       setLoading(false);
     }
@@ -87,7 +87,7 @@ export const RegisterScreen: React.FC<Props> = ({ navigation }) => {
       await googleLogin();
     } catch (error: any) {
       if (error.code !== 'ASYNC_OP_IN_PROGRESS') {
-        Alert.alert('Google Login Failed', 'Could not sign in with Google');
+        console.error('Google Sign-up Error:', error);
       }
     } finally {
       setGoogleLoading(false);

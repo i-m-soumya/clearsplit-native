@@ -1,16 +1,23 @@
+import apiClient from './apiClient';
+
 export const authService = {
   login: async (email: string, password: string) => {
-    // API call would go here
-    return { success: true };
+    const response = await apiClient.post('/api/auth/login', { email, password });
+    return response.data;
   },
 
   register: async (name: string, email: string, password: string) => {
-    // API call would go here
-    return { success: true };
+    const response = await apiClient.post('/api/auth/register', { full_name: name, email, password });
+    return response.data;
+  },
+
+  googleLogin: async (idToken: string) => {
+    const response = await apiClient.post('/api/auth/google', { id_token: idToken });
+    return response.data;
   },
 
   logout: async () => {
-    // API call would go here
-    return { success: true };
+    const response = await apiClient.post('/api/auth/logout');
+    return response.data;
   },
 };

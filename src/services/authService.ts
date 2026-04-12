@@ -20,4 +20,14 @@ export const authService = {
     const response = await apiClient.post('/api/auth/logout');
     return response.data;
   },
+
+  verifyEmail: async (otp: string) => {
+    const response = await apiClient.post('/api/auth/verify-email', { otp });
+    return response.data;
+  },
+
+  resendOTP: async () => {
+    const response = await apiClient.post('/api/auth/resend-otp');
+    return response.data;
+  },
 };

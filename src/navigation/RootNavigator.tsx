@@ -2,7 +2,7 @@ import React from 'react';
 import { NavigationContainer } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { useAuth } from '../hooks';
-import { SplashScreen, LoginScreen, RegisterScreen, HomeScreen } from '../screens';
+import { SplashScreen, LoginScreen, RegisterScreen, HomeScreen, VerifyEmailScreen } from '../screens';
 
 const Stack = createNativeStackNavigator();
 
@@ -32,7 +32,7 @@ const AppNavigator = () => {
 };
 
 const RootNavigator = () => {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { user, isAuthenticated, isLoading } = useAuth();
 
   return (
     <NavigationContainer>
@@ -44,8 +44,10 @@ const RootNavigator = () => {
       >
         {isLoading ? (
           <Stack.Screen name="Splash" component={SplashScreen} />
-        ) : isAuthenticated ? (
+        ) : isAuthenticated && user?.is_verified ? (
           <Stack.Screen name="App" component={AppNavigator} />
+        ) : isAuthenticated && !user?.is_verified ? (
+          <Stack.Screen name="VerifyEmail" component={VerifyEmailScreen} />
         ) : (
           <Stack.Screen name="Auth" component={AuthNavigator} />
         )}

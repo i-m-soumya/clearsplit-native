@@ -1,233 +1,316 @@
-# ClearSplit Backend - API Contract (v1.3)
+# ClearSplit Backend
 
-**Base URL**: `http://localhost:5000/api`  
-**API Specification**: RESTful / JSON  
-**Authentication**: JWT Bearer Tokens
+A robust Node.js/TypeScript REST API for managing shared expenses, group settlement logic, and activity tracking.
 
----
+## 🚀 Quick Start
 
-## 🚀 Features Overview
+1.  **Clone & Install**
+    ```bash
+    git clone <your-repo-url>.git
+    cd clearsplit-backend
+    npm install
+    ```
 
-| Category | Feature | Endpoint | Description |
-|----------|---------|----------|-------------|
-| **Auth** | Registration | `POST /auth/register` | New account with email OTP verification. |
-| **Auth** | Login | `POST /auth/login` | Email/Password authentication. |
-| **Auth** | Google OAuth | `POST /auth/google` | OAuth2 authentication via Google. |
-| **Auth** | Password Recovery| `POST /auth/forgot-password` | Token-based recovery flow. |
-| **Groups** | Group Management | `POST /groups`, `GET /groups` | Create and list expense groups. |
-| **Groups** | Settlement Logic | `GET /groups/:id/balances` | Debt simplification algorithm (minimizes transfers). |
-| **Invites** | Invite Codes | `POST /groups/:id/invite-codes` | 30-day human-readable join codes. |
-| **Expenses** | Split Expenses | `POST /expenses` | Add expenses with custom user splits. |
-| **Payments** | Record Payment | `POST /payments` | Track settlements between group members. |
-| **Activities** | Audit Log | `GET /activities/group/:id` | History of group changes (expenses, payments). |
-| **Profile** | User Settings | `GET /user/profile` | Manage bio, avatar, and currency preferences. |
-| **System** | Integrity | `GET /health` | Real-time API & Database health monitoring. |
+2.  **Environment Setup**
+    ```bash
+    cp sample.env .env
+    ```
+    Populate `.env` with your database credentials, JWT secret, and SMTP configuration.
 
----
+3.  **Database Setup**
+    ```bash
+    npm run build
+    npm run seed    # Warning: Destructive - resets all tables
+    ```
 
-## 🛡️ Rate Limiting & Security
-
-To ensure API stability, a sliding window rate limiter is applied per IP address.
-
-| Route Pattern | Limit | Window | Purpose |
-|---------------|-------|--------|---------|
-| `/api/auth/login` | 10 | 15 mins | Prevent brute-force |
-| `/api/auth/register` | 5 | 1 hour | Prevent spam accounts |
-| `/api/auth/forgot-password` | 3 | 1 hour | Prevent email spam |
-| `/api/auth/resend-otp` | 3 | 1 hour | Prevent OTP spam |
-| `/api/auth/verify-email` | 10 | 15 mins | Prevent OTP brute-force |
-| `/api/auth/reset-password` | 5 | 1 hour | Prevent password spam |
-| `/api/auth/google` | 10 | 15 mins | Prevent auth abuse |
-| `/api/expenses` | 30 | 1 min | Prevent resource abuse |
-| Default | 100 | 1 min | General protection |
-
-### Headers
-- `X-RateLimit-Limit`: Maximum requests allowed in the window.
-- `X-RateLimit-Remaining`: Requests remaining for the current IP.
-- `Retry-After`: Seconds to wait before next request (on 429).
+4.  **Run Server**
+    ```bash
+    npm run dev     # Development (ts-node + nodemon)
+    npm start       # Production (runs dist/index.js)
+    ```
 
 ---
 
-## 🔐 Authentication & Security
+## 🏗️ Architecture
 
-### Authorization Header
-All protected endpoints require a JWT token in the Authorization header:
-`Authorization: Bearer <access_token>`
+The backend follows a **Controller-Service-Model** pattern to ensure separation of concerns and transactional integrity.
 
-### Auth Levels
-- **Public**: No token required (Login, Register, Health, Forgot/Reset Password).
-- **Authenticated**: Valid JWT required.
-- **Verified**: JWT + Email verification (via OTP) required for financial operations.
-
-### Token Lifecycle
-- **Access Token**: Valid for 7 days.
-- **Refresh Token**: Valid for 30 days (supports rotation on use).
-- **Refresh Flow**: `POST /auth/refresh` to obtain new tokens before expiry.
+- **Controllers**: Handle HTTP input and response formatting.
+- **Services**: Contain core business logic and manage database transactions.
+- **Models**: Responsible for raw SQL queries and data mapping.
 
 ---
 
-## 📡 API Specification
+## 📡 API Contract (v1.3)
 
-### 1. Authentication
+All financial operations require the user to be **Authenticated** (valid JWT) and **Verified** (Email OTP completed).
+
+### Standard Response Format
+
+All API responses follow this consistent structure:
+
+**Success (2xx):**
+```json
+{
+  "success": true,
+  "status": 200,
+  "message": "Operation successful",
+  "data": { ... }
+}
+```
+
+**Error (4xx/5xx):**
+```json
+{
+  "success": false,
+  "status": 400,
+  "message": "Error description",
+  "error": { "details": ["Specific validation error"] }
+}
+```
+
+---
+
+### 1. Authentication Endpoints
 
 #### Register
-`POST /auth/register`
-- **Body**: `{ email, password, full_name }`
-- **Notes**: Password must be >= 6 chars. Sends verification OTP to email.
+- **Endpoint**: `POST /api/auth/register`
+- **Auth**: Public
+- **Request Body**:
+  ```json
+  {
+    "email": "user@example.com",
+    "password": "strongpassword123",
+    "full_name": "John Doe"
+  }
+  ```
+- **Success (201)**:
+  ```json
+  {
+    "success": true,
+    "data": {
+      "access_token": "JWT_TOKEN",
+      "refresh_token": "REFRESH_TOKEN",
+      "user": { "id": "uuid", "email": "...", "full_name": "...", "is_verified": false }
+    }
+  }
+  ```
+
+#### Login
+- **Endpoint**: `POST /api/auth/login`
+- **Auth**: Public
+- **Request Body**: `{ "email": "...", "password": "..." }`
+- **Success (200)**: Similar to Register (is_verified depends on user status).
+
+#### Google Auth
+- **Endpoint**: `POST /api/auth/google`
+- **Auth**: Public
+- **Request Body**: `{ "id_token": "google_id_token" }`
+- **Notes**: Auto-creates account if not found. Returns tokens same as Login.
 
 #### Verify Email
-`POST /auth/verify-email`
-- **Auth**: Required
-- **Body**: `{ otp }` (4-digit code)
-
-#### Google Login
-`POST /auth/google`
-- **Body**: `{ id_token }`
-- **Notes**: Verifies token via Google API. Auto-creates account if it doesn't exist.
-
-#### Forgot/Reset Password
-- `POST /auth/forgot-password`: `{ email }` - Sends reset link. Limited to 3/hour.
-- `POST /auth/reset-password`: `{ token, new_password }` - One-time use reset.
+- **Endpoint**: `POST /api/auth/verify-email`
+- **Auth**: Bearer Token required
+- **Request Body**: `{ "otp": "1234" }`
+- **Success (200)**: `{ "message": "Email verified successfully" }`
 
 #### Resend OTP
-- `POST /auth/resend-otp`
-- **Auth**: Required
-- **Notes**: Sends a new 4-digit verification code. Limited to 3/hour.
+- **Endpoint**: `POST /api/auth/resend-otp`
+- **Auth**: Bearer Token required
+- **Success (200)**: `{ "message": "OTP resent successfully" }`
+
+#### Refresh Token
+- **Endpoint**: `POST /api/auth/refresh`
+- **Auth**: Public
+- **Request Body**: `{ "refresh_token": "..." }`
+- **Success (200)**: 
+  ```json
+  {
+    "success": true,
+    "data": {
+      "access_token": "new_access_token",
+      "refresh_token": "new_refresh_token",
+      "expires_in": 604800
+    }
+  }
+  ```
+
+#### Forgot Password
+- **Endpoint**: `POST /api/auth/forgot-password`
+- **Auth**: Public
+- **Request Body**: `{ "email": "..." }`
+- **Success (200)**: `{ "message": "If an account exists, a reset link has been sent." }`
+
+#### Reset Password
+- **Endpoint**: `POST /api/auth/reset-password`
+- **Auth**: Public
+- **Request Body**: `{ "token": "reset_token", "new_password": "..." }`
+- **Success (200)**: `{ "message": "Password reset successfully" }`
 
 #### Logout
-- `POST /auth/logout`
-- **Auth**: Required
-- **Notes**: Invalidates the current refresh token and logs the user out.
+- **Endpoint**: `POST /api/auth/logout`
+- **Auth**: Bearer Token required
+- **Success (200)**: `{ "message": "Logged out successfully" }`
 
 ---
 
 ### 2. Group Management
 
 #### Create Group
-`POST /groups`
-- **Body**: `{ name, description? }`
-- **Returns**: The created group object with `id` and `creator_id`.
+- **Endpoint**: `POST /api/groups`
+- **Auth**: Verified User
+- **Request Body**: `{ "name": "Trip name", "description": "Optional" }`
+- **Success (201)**: `{ "data": { "id": "uuid", "name": "...", "description": "..." } }`
 
-#### List Groups
-`GET /groups`
-- **Returns**: Array of groups the current user belongs to.
+#### List My Groups
+- **Endpoint**: `GET /api/groups`
+- **Auth**: Verified User
+- **Success (200)**: `{ "data": [ { "id": "...", "name": "...", "role": "admin/member" } ] }`
 
-#### Balances & Settlement
-`GET /groups/:groupId/balances`
-- **Returns**: 
-  - `balances`: Net amount for each member.
-  - `transactions`: Optimized list of payments needed to settle all debts.
+#### Group Details
+- **Endpoint**: `GET /api/groups/:groupId`
+- **Auth**: Verified User
+- **Success (200)**: Includes group details + members list.
 
-#### Group Admin
-- `POST /groups/:groupId/leave`: Self-removal. Creators must transfer ownership or delete group if sole member.
-- `DELETE /groups/:groupId/members/:memberId`: Admin only.
-- `DELETE /groups/:groupId`: Admin only. Cascade deletes all expenses/payments.
+#### Debt Simplification (Balances)
+- **Endpoint**: `GET /api/groups/:groupId/balances`
+- **Auth**: Verified User
+- **Success (200)**:
+  ```json
+  {
+    "data": {
+      "balances": [ { "userId": "...", "fullName": "...", "balance": 50.0 } ],
+      "transactions": [ { "from": "u1", "to": "u2", "amount": 50.0 } ]
+    }
+  }
+  ```
+
+#### Leave Group
+- **Endpoint**: `POST /api/groups/:groupId/leave`
+- **Auth**: Verified User
+- **Success (200)**: `{ "message": "Left group successfully" }`
+
+#### Invite Code Generation
+- **Endpoint**: `POST /api/groups/:groupId/invite-codes`
+- **Auth**: Verified Member
+- **Success (201)**: `{ "data": { "code": "ABC-123" } }`
+
+#### Join Group by Code
+- **Endpoint**: `POST /api/groups/join-by-code`
+- **Auth**: Verified User
+- **Request Body**: `{ "code": "ABC-123" }`
+- **Success (200)**: `{ "data": { "groupId": "..." } }`
 
 ---
 
 ### 3. Expenses
 
 #### Add Expense
-`POST /expenses`
-- **Body**: 
+- **Endpoint**: `POST /api/expenses`
+- **Auth**: Verified User
+- **Request Body**:
   ```json
   {
     "group_id": "uuid",
-    "description": "Lunch",
-    "amount": 100,
+    "description": "Sushi",
+    "amount": 100.0,
     "paid_by": "user-uuid",
     "splits": [
-       { "user_id": "uuid", "amount": 50 },
-       { "user_id": "uuid", "amount": 50 }
+      { "user_id": "u1", "amount": 50.0 },
+      { "user_id": "u2", "amount": 50.0 }
     ]
   }
   ```
-- **Idempotency**: Prevents duplicate entries if same details sent within 5 minutes.
+- **Success (201)**: `{ "data": { "id": "uuid" } }`
 
-#### Update/Delete Expense
-- `PATCH /expenses/:id`: Allowed for the original payer.
-- `DELETE /expenses/:id`: Allowed for the original payer.
+#### List Group Expenses
+- **Endpoint**: `GET /api/expenses/group/:groupId?limit=20&offset=0`
+- **Auth**: Verified User
+- **Success (200)**: List of expenses with split details.
+
+#### Update Expense
+- **Endpoint**: `PATCH /api/expenses/:expenseId`
+- **Auth**: Original Payer
+- **Request Body**: Same as Add Expense (all fields optional).
+
+#### Delete Expense
+- **Endpoint**: `DELETE /api/expenses/:expenseId`
+- **Auth**: Original Payer
 
 ---
 
 ### 4. Payments (Settlements)
 
 #### Record Payment
-`POST /payments`
-- **Body**: `{ group_id, to_user_id, amount, currency?, description? }`
-- **Effect**: Reduces the debt between from_user (caller) and to_user.
+- **Endpoint**: `POST /api/payments`
+- **Auth**: Verified User
+- **Request Body**:
+  ```json
+  {
+    "group_id": "uuid",
+    "to_user_id": "uuid",
+    "amount": 50.0,
+    "currency": "USD",
+    "description": "Optional"
+  }
+  ```
+- **Success (201)**: `{ "data": { "id": "uuid", "amount": 50.0, "currency": "USD" } }`
 
-#### List Payments
-- `GET /payments/group/:groupId`: History for a specific group.
-- `GET /payments/user`: All payments involving the current user.
+#### List User Payments
+- **Endpoint**: `GET /api/payments/user`
+- **Auth**: Verified User
+- **Success (200)**: All payments sent or received by the user.
 
 ---
 
-### 5. Invite System
+### 5. Activity Feed
 
-#### Manage Codes
-- `POST /groups/:groupId/invite-codes`: Returns `{ code: "TRIP-24-ABCD" }`.
-- `GET /groups/:groupId/invite-codes`: List active codes for a group.
-
-#### Join Group
-`POST /groups/join-by-code`
-- **Body**: `{ code }`
-- **Returns**: `{ groupId }` on success.
+#### Group Activity
+- **Endpoint**: `GET /api/activities/group/:groupId`
+- **Auth**: Verified User
+- **Success (200)**: Chronological list of group actions (expense added, payment recorded, members joined/left).
 
 ---
 
 ### 6. User Profile & Account
 
-#### Profile Management
-- `GET /user/profile`: Returns `{ bio, avatar_url, phone_number, preferred_currency }`.
-- `PATCH /user/profile`: Update specific fields.
+#### Get Profile
+- **Endpoint**: `GET /api/user/profile`
+- **Auth**: Verified User
+- **Success (200)**: `{ "data": { "profile": { "bio": "...", "avatar_url": "...", "phone_number": "...", "preferred_currency": "..." } } }`
 
-#### Account Deletion
-`DELETE /user/account`
-- **Action**: Permanent deletion of all user data, expenses, and group memberships.
+#### Update Profile
+- **Endpoint**: `PATCH /api/user/profile`
+- **Auth**: Verified User
+- **Request Body**: `{ "bio": "...", "avatar_url": "...", "phone_number": "...", "preferred_currency": "..." }`
 
----
-
-## 📦 Data Models (JSON)
-
-### Standard Response Format
- ```json
- {
-   "success": true,
-@@ -165,6 +184,7 @@
- {
-   "success": false,
-   "status": 400,
-+  "retry_after": 30, // Only for 429
-   "message": "Validation failed",
-   "error": { "details": ["Email is invalid"] }
- }
-@@ -172,6 +192,20 @@
- ```
- 
- ---
-+
-+## ⚠️ Common Errors & Solutions
-+
-+| Error | Code | Cause | Solution |
-+|-------|------|-------|----------|
-+| Unauthorized | 401 | Missing/Expired JWT | Call `/auth/refresh` or Login |
-+| Forbidden | 403 | Permissions issue | Verify ownership or verified status |
-+| Not Found | 404 | Resource missing | Check ID or URL |
-+| Too Many Requests | 429 | Rate limit exceeded | Wait for `Retry-After` seconds |
-+| Conflict | 409 | Duplicate entry | Check idempotency/existence |
-+| Internal Server Error | 500 | System fail | Check error logs |
-+
-+---
-+
-
-## 🛠 System Operations
-
-### Health Check
-`GET /health`
-- **Purpose**: Uptime and Database connectivity check.
-- **Fail Check**: Returns `503 Service Unavailable` if the database is unreachable.
+#### Delete Account (GDPR)
+- **Endpoint**: `DELETE /api/user/account`
+- **Auth**: Verified User
+- **Effect**: Irreversibly deletes all user data, messages, and group memberships.
 
 ---
 
-**Last Updated**: April 08, 2026 | **Version**: 1.3 | **Stability**: Production Ready
+## 🛡️ Security & Rate Limiting
+
+The API implements a sliding window rate limiter per IP address to protect against abuse.
+
+| Endpoint Pattern | Limit | Window |
+|------------------|-------|--------|
+| `/api/auth/login` | 10 requests | 15 mins |
+| `/api/auth/register` | 5 requests | 1 hour |
+| `/api/auth/forgot-password` | 3 requests | 1 hour |
+| `/api/expenses` | 30 requests | 1 min |
+| **Default (Global)** | 100 requests | 1 min |
+
+---
+
+## 🚢 Deployment
+
+The API is ready for deployment on **Railway.app** using the provided `Dockerfile`.
+
+**Note for Railway Free Tier**: Railway blocks outbound SMTP on ports 25, 465, and 587. For production usage, we recommend using an HTTP-based email service (like Resend) or upgrading to a Pro plan for SMTP support.
+
+---
+
+> Built with ❤️ for ClearSplit.

@@ -1,6 +1,6 @@
 import React, { createContext, useState, useCallback, useEffect } from 'react';
 import { storage } from '../utils/storage';
-import { STORAGE_KEY_TOKEN, STORAGE_KEY_USER } from '../config/constants';
+import { STORAGE_KEY_TOKEN, STORAGE_KEY_USER, STORAGE_KEY_REFRESH_TOKEN } from '../config/constants';
 import { GoogleSignin, User as GoogleUser } from '@react-native-google-signin/google-signin';
 import { ENV } from '../config/env';
 
@@ -12,6 +12,7 @@ export interface User {
   name: string;
   email: string;
   full_name?: string;
+  is_verified?: boolean;
 }
 
 export interface AuthContextType {
@@ -23,6 +24,7 @@ export interface AuthContextType {
   register: (name: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   checkAuth: () => Promise<void>;
+  updateUserVerified: () => Promise<void>;
 }
 
 export const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -55,8 +57,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const response = await authService.login(email, password);
       
       if (response.success) {
-        const { access_token: token, user: userData } = response.data;
+        const { access_token: token, refresh_token, user: userData } = response.data;
         await storage.setItem(STORAGE_KEY_TOKEN, token);
+        if (refresh_token) {
+          await storage.setItem(STORAGE_KEY_REFRESH_TOKEN, refresh_token);
+        }
         await storage.setItem(STORAGE_KEY_USER, JSON.stringify(userData));
         setUser(userData);
       }
@@ -77,8 +82,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const apiResponse = await authService.googleLogin(idToken);
         
         if (apiResponse.success) {
-          const { access_token: token, user: userData } = apiResponse.data;
+          const { access_token: token, refresh_token, user: userData } = apiResponse.data;
           await storage.setItem(STORAGE_KEY_TOKEN, token);
+          if (refresh_token) {
+            await storage.setItem(STORAGE_KEY_REFRESH_TOKEN, refresh_token);
+          }
           await storage.setItem(STORAGE_KEY_USER, JSON.stringify(userData));
           setUser(userData);
         }
@@ -94,8 +102,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const response = await authService.register(name, email, password);
       
       if (response.success) {
-        const { access_token: token, user: userData } = response.data;
+        const { access_token: token, refresh_token, user: userData } = response.data;
         await storage.setItem(STORAGE_KEY_TOKEN, token);
+        if (refresh_token) {
+          await storage.setItem(STORAGE_KEY_REFRESH_TOKEN, refresh_token);
+        }
         await storage.setItem(STORAGE_KEY_USER, JSON.stringify(userData));
         setUser(userData);
       }
@@ -119,6 +130,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       // 3. Clear local storage and state
       await storage.removeItem(STORAGE_KEY_TOKEN);
+      await storage.removeItem(STORAGE_KEY_REFRESH_TOKEN);
       await storage.removeItem(STORAGE_KEY_USER);
       setUser(null);
       toast.success('Logged Out', 'You have been successfully logged out.');
@@ -126,11 +138,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.error('Logout process error:', error);
       // Fallback: clear local state anyway to prevent being stuck
       await storage.removeItem(STORAGE_KEY_TOKEN);
+      await storage.removeItem(STORAGE_KEY_REFRESH_TOKEN);
       await storage.removeItem(STORAGE_KEY_USER);
       setUser(null);
       toast.error('Logout Error', 'There was a problem logging out, but your session has been cleared locally.');
     }
   }, []);
+
+  const updateUserVerified = useCallback(async () => {
+    if (user) {
+      const updatedUser = { ...user, is_verified: true };
+      await storage.setItem(STORAGE_KEY_USER, JSON.stringify(updatedUser));
+      setUser(updatedUser);
+    }
+  }, [user]);
 
   useEffect(() => {
     try {
@@ -157,6 +178,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     register,
     logout,
     checkAuth,
+    updateUserVerified,
   };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

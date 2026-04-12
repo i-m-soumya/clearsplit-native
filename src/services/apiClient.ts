@@ -1,7 +1,7 @@
 import axios, { AxiosInstance, InternalAxiosRequestConfig, AxiosResponse, AxiosError } from 'axios';
 import { ENV } from '../config/env';
 import { storage } from '../utils/storage';
-import { STORAGE_KEY_TOKEN } from '../config/constants';
+import { STORAGE_KEY_TOKEN, STORAGE_KEY_REFRESH_TOKEN, STORAGE_KEY_USER } from '../config/constants';
 import { toast } from './toastService';
 
 // Define the structure of an error response based on the contract
@@ -14,6 +14,20 @@ interface ApiErrorResponse {
   };
   retry_after?: number;
 }
+
+let isRefreshing = false;
+let failedQueue: Array<{ resolve: (token: string) => void; reject: (error: any) => void }> = [];
+
+const processQueue = (error: any, token: string | null = null) => {
+  failedQueue.forEach((prom) => {
+    if (error) {
+      prom.reject(error);
+    } else if (token) {
+      prom.resolve(token);
+    }
+  });
+  failedQueue = [];
+};
 
 const apiClient: AxiosInstance = axios.create({
   baseURL: ENV.API_URL,
@@ -45,16 +59,76 @@ apiClient.interceptors.response.use(
   },
   async (error: AxiosError<ApiErrorResponse>) => {
     const { response } = error;
+    const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
 
     if (response) {
       const { status, data } = response;
 
+      if (status === 401 && originalRequest && !originalRequest._retry) {
+        if (isRefreshing) {
+          return new Promise<string>((resolve, reject) => {
+            failedQueue.push({ resolve, reject });
+          })
+            .then((token) => {
+              if (originalRequest.headers) {
+                originalRequest.headers.Authorization = 'Bearer ' + token;
+              }
+              return apiClient(originalRequest);
+            })
+            .catch((err) => Promise.reject(err));
+        }
+
+        originalRequest._retry = true;
+        isRefreshing = true;
+
+        try {
+          const refreshToken = await storage.getItem(STORAGE_KEY_REFRESH_TOKEN);
+          if (!refreshToken) {
+            throw new Error('No refresh token available');
+          }
+
+          const refreshRes = await axios.post(`${ENV.API_URL}/api/auth/refresh`, {
+            refresh_token: refreshToken,
+          });
+
+          if (refreshRes.data && refreshRes.data.success) {
+            const newAccessToken = refreshRes.data.data.access_token;
+            const newRefreshToken = refreshRes.data.data.refresh_token;
+
+            await storage.setItem(STORAGE_KEY_TOKEN, newAccessToken);
+            if (newRefreshToken) {
+              await storage.setItem(STORAGE_KEY_REFRESH_TOKEN, newRefreshToken);
+            }
+
+            if (originalRequest.headers) {
+              originalRequest.headers.Authorization = 'Bearer ' + newAccessToken;
+            }
+
+            processQueue(null, newAccessToken);
+            return apiClient(originalRequest);
+          } else {
+            throw new Error('Token refresh failed');
+          }
+        } catch (err) {
+          processQueue(err, null);
+          toast.error('Session Expired', 'Please login again to continue.');
+          
+          storage.removeItem(STORAGE_KEY_TOKEN);
+          storage.removeItem(STORAGE_KEY_REFRESH_TOKEN);
+          storage.removeItem(STORAGE_KEY_USER);
+          
+          return Promise.reject(err);
+        } finally {
+          isRefreshing = false;
+        }
+      }
+
       // Handle specific status codes based on API Contract
       switch (status) {
         case 401:
-          // Unauthorized: Usually means token expired
+          // Unauthorized: We already checked for retry, so if it hits here, it failed refreshing
           toast.error('Session Expired', 'Please login again to continue.');
-          console.error('Unauthorized access - potential token expiry');
+          console.error('Unauthorized access - token expiry and refresh failed');
           break;
         case 429:
           // Too Many Requests: Rate limit exceeded
